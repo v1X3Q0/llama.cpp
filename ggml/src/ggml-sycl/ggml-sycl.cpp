@@ -7433,6 +7433,31 @@ static ggml_backend_buffer_t ggml_backend_sycl_device_buffer_from_host_ptr(ggml_
     return nullptr;
 }
 
+// type combinations that ggml_sycl_op_bin_bcast dispatches, it aborts on any other
+static bool ggml_sycl_bin_bcast_types_supported(const ggml_tensor * op) {
+    const ggml_type type_src0 = op->src[0]->type;
+    const ggml_type type_src1 = op->src[1]->type;
+    if (op->type != type_src0) {
+        return false;
+    }
+    switch (type_src0) {
+        case GGML_TYPE_F32:
+        case GGML_TYPE_I32:
+        case GGML_TYPE_I16:
+            return type_src1 == type_src0;
+        case GGML_TYPE_F16:
+            return type_src1 == GGML_TYPE_F16 || type_src1 == GGML_TYPE_F32;
+        case GGML_TYPE_F8_E4M3:
+            return type_src1 == GGML_TYPE_F32;
+#ifdef GGML_SYCL_HAS_BF16
+        case GGML_TYPE_BF16:
+            return type_src1 == GGML_TYPE_BF16 || type_src1 == GGML_TYPE_F32;
+#endif
+        default:
+            return false;
+    }
+}
+
 static bool do_ggml_backend_sycl_device_supports_op(ggml_backend_dev_t dev, const ggml_tensor * op) {
     if (ggml_get_src_scale(op, 0)) {
         return false;
@@ -7745,14 +7770,15 @@ static bool do_ggml_backend_sycl_device_supports_op(ggml_backend_dev_t dev, cons
         case GGML_OP_VIEW:
         case GGML_OP_PERMUTE:
         case GGML_OP_TRANSPOSE:
-        case GGML_OP_ADD:
         case GGML_OP_ADD_ID:
-        case GGML_OP_SUB:
         case GGML_OP_COUNT_EQUAL:
-        case GGML_OP_MUL:
-        case GGML_OP_DIV:
         case GGML_OP_REPEAT:
             return true;
+        case GGML_OP_ADD:
+        case GGML_OP_SUB:
+        case GGML_OP_MUL:
+        case GGML_OP_DIV:
+            return ggml_sycl_bin_bcast_types_supported(op);
         case GGML_OP_PAD_REFLECT_1D:
             return ggml_is_contiguous(op->src[0]) && op-> type == GGML_TYPE_F32 && op->src[0]->type == GGML_TYPE_F32;
         case GGML_OP_SQR:
